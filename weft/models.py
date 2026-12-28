@@ -99,14 +99,19 @@ def build(
     models_dir: str | pathlib.Path,
     select: set[str] | None = None,
 ) -> list[str]:
-    """Run each model in order, replacing its table. Returns the order it ran."""
+    """Replace the selected tables atomically and return their build order."""
     models = discover(models_dir)
-    ran: list[str] = []
-    for name in order(models, select):
-        model = models[name]
-        try:
-            con.execute(f"CREATE OR REPLACE TABLE main.{name} AS {model.sql}")
-        except Exception as exc:  # noqa: BLE001 - re-raised with the model's name
-            raise ModelError(f"{model.path.name}: {exc}") from exc
-        ran.append(name)
-    return ran
+    ordered = order(models, select)
+    con.begin()
+    try:
+        for name in ordered:
+            model = models[name]
+            try:
+                con.execute(f"CREATE OR REPLACE TABLE main.{name} AS {model.sql}")
+            except Exception as exc:  # noqa: BLE001 - re-raised with the model's name
+                raise ModelError(f"{model.path.name}: {exc}") from exc
+    except BaseException:
+        con.rollback()
+        raise
+    con.commit()
+    return ordered
